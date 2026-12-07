@@ -7,7 +7,7 @@ Use the direct integration when the UART adapter is attached to the HA host inst
 
 ## Windows MSI installer
 
-Run `uBridge-0.8.0-windows-x64.msi` and complete the setup wizard. It installs the
+Run `uBridge-0.8.1-windows-x64.msi` and complete the setup wizard. It installs the
 64-bit application for the current user in `%LOCALAPPDATA%\Programs\uBridge`,
 with **uBridge** and guide shortcuts in the Start menu. Python, .NET and the vendor
 HMI editor are not required on the target PC. Firmware is included in the installed
@@ -34,7 +34,7 @@ installation ZIP to your HA host when using direct serial mode.
 
 ## Windows portable application
 
-Extract **all** of `tjc-hmi-0.8.0-install.zip`, then run `bridge/uBridge.exe`.
+Extract **all** of `tjc-hmi-0.8.1-install.zip`, then run `bridge/uBridge.exe`.
 Keep its `_internal` directory beside the executable. Right-click the **uB** tray
 icon and select **Configuration…**. Green means HA and display are connected;
 orange means a connection is still pending or disconnected.
@@ -154,7 +154,7 @@ release has not been verified across a real sign-out/sign-in cycle.
 - **Reload dashboards** forces dashboard/card configuration to reload.
 - **Disconnect** releases the UART and network connections.
 - **Open log folder** opens settings and rotating logs.
-- **About…** displays `uBridge version 0.8.0 - (c) 2026 umbacos`.
+- **About…** displays `uBridge version 0.8.1 - (c) 2026 umbacos`.
 - **Quit** stops the app and releases the serial port.
 
 HA/serial failures retry automatically. Actions interrupted by network failures are

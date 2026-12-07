@@ -9,6 +9,7 @@ import os
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from . import __version__
 from .config import CredentialStore, config_path, load_settings
 
 
@@ -47,14 +48,14 @@ def main(argv=None):
     parser.add_argument(
         "--diagnostics", type=Path, help="Write offline startup diagnostics and exit"
     )
-    parser.add_argument("--version", action="version", version="uBridge 0.8.0")
+    parser.add_argument("--version", action="version", version=f"uBridge {__version__}")
     args = parser.parse_args(argv)
     path = args.config.expanduser().resolve()
     redaction = configure_logging(path)
     if args.diagnostics:
         import platform
 
-        report = {"version": "0.8.0", "platform": platform.system(), "imports": {}}
+        report = {"version": __version__, "platform": platform.system(), "imports": {}}
         for name in (
             "PySide6.QtCore",
             "PySide6.QtWidgets",

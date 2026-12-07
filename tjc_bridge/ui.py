@@ -4,10 +4,21 @@ import asyncio
 import logging
 import sys
 import time
+from concurrent.futures import CancelledError as FutureCancelledError
+from ctypes import wintypes
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QObject, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import (
+    QAbstractNativeEventFilter,
+    QLockFile,
+    QObject,
+    Qt,
+    QThread,
+    QTimer,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -139,6 +150,51 @@ class Worker(QThread):
     def reload(self):
         if self.loop and self.loop.is_running() and self.bridge:
             self.loop.call_soon_threadsafe(self.bridge.reload)
+
+    def display_power(self, suspended):
+        if self._stop_requested or not (self.loop and self.loop.is_running() and self.bridge):
+            return
+        operation = self.bridge.suspend_display if suspended else self.bridge.resume_display
+        coroutine = operation()
+        try:
+            future = asyncio.run_coroutine_threadsafe(coroutine, self.loop)
+        except RuntimeError:
+            coroutine.close()
+            return
+        if suspended:
+            # Windows gives the app a short window to finish I/O before suspending it.
+            try:
+                future.result(timeout=1.6)
+            except FutureCancelledError:
+                pass
+            except TimeoutError:
+                _LOGGER.warning("Timed out waiting for the display to blank")
+
+
+class WindowsPowerEvents(QAbstractNativeEventFilter):
+    WM_ENDSESSION = 0x0016
+    WM_POWERBROADCAST = 0x0218
+    PBT_APMSUSPEND = 0x0004
+    PBT_APMRESUMEAUTOMATIC = 0x0012
+
+    def __init__(self, desktop):
+        super().__init__()
+        self.desktop = desktop
+        # Ensure Windows has a top-level window to notify when running in the tray.
+        self.hwnd = int(desktop.window.winId())
+
+    def nativeEventFilter(self, event_type, message):
+        if event_type == b"windows_generic_MSG":
+            msg = wintypes.MSG.from_address(int(message))
+            worker = self.desktop.worker
+            if worker and msg.message == self.WM_ENDSESSION and msg.wParam:
+                worker.display_power(True)
+            elif worker and msg.hWnd == self.hwnd and msg.message == self.WM_POWERBROADCAST:
+                if msg.wParam == self.PBT_APMSUSPEND:
+                    worker.display_power(True)
+                elif msg.wParam == self.PBT_APMRESUMEAUTOMATIC:
+                    worker.display_power(False)
+        return False, 0
 
 
 class FirmwareWorker(QThread):
@@ -1090,7 +1146,12 @@ def run_desktop(path: Path, show_config=False, background=False, redaction=None)
     desktop = Desktop(path, redaction=redaction, show_config=show_config, background=background)
     # Keep Python references alive for the entire native event loop.
     application._tjc_desktop = desktop
+    power_events = WindowsPowerEvents(desktop) if sys.platform == "win32" else None
+    if power_events:
+        application.installNativeEventFilter(power_events)
     result = application.exec()
+    if power_events:
+        application.removeNativeEventFilter(power_events)
     desktop.quit()
     for worker in (desktop.worker, desktop.tester, desktop.updater, desktop.downloader):
         if worker:

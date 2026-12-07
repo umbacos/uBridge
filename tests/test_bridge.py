@@ -8,8 +8,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from aiohttp import web
 from tjc_display.actions import Action
+from tjc_display.model import Item, Page
 from tjc_display.protocol import Frame
+from tjc_display.transport import PanelError
 
+from tjc_bridge import __version__
 from tjc_bridge.api import APIError, AuthenticationError, HomeAssistantAPI
 from tjc_bridge.config import CredentialStore, Settings, load_settings, normalize_url, save_settings
 from tjc_bridge.runtime import Bridge, dashboard_panels
@@ -179,6 +182,7 @@ class MockPanel:
         self.brightness_value = None
 
     def start(self):
+        self.blanked = False
         self.connected = True
         self.on_connection(True)
 
@@ -187,7 +191,13 @@ class MockPanel:
         self.on_connection(False)
 
     async def draw(self, commands):
+        if self.blanked:
+            raise PanelError("Display is blanked")
         self.draws.append(commands)
+
+    async def blank(self):
+        self.blanked = True
+        self.draws.append(["cls 0"])
 
     async def brightness(self, value):
         self.brightness_value = value
@@ -197,6 +207,35 @@ async def eventually(predicate):
     async with asyncio.timeout(3):
         while not predicate():  # noqa: ASYNC110 - polling observable external state in a test
             await asyncio.sleep(0.02)
+
+
+async def test_power_resume_redraws_whole_screen_then_sends_updates():
+    settings = Settings(base_url="http://example.test", serial_port="mock", dashboards=["home"])
+    bridge = Bridge(settings, "test-token", panel_factory=MockPanel)
+    entity_id = "switch.room"
+    bridge.controller.update_pages([Page("home/main", "Home", (Item(entity_id),))])
+    bridge._snapshot([{"entity_id": entity_id, "state": "off"}])
+    bridge.controller.start()
+    bridge.panel.start()
+    try:
+        await eventually(lambda: bridge.panel.draws)
+        await bridge.suspend_display()
+        bridge._snapshot([{"entity_id": entity_id, "state": "on"}])
+        assert bridge.panel.draws[-1] == ["cls 0"]
+        count = len(bridge.panel.draws)
+        await bridge.resume_display()
+        await eventually(lambda: len(bridge.panel.draws) > count)
+        full = bridge.panel.draws[count]
+        assert full[0].startswith("cls ") and any('"on"' in command for command in full)
+        count = len(bridge.panel.draws)
+        bridge._snapshot([{"entity_id": entity_id, "state": "off"}])
+        await eventually(lambda: len(bridge.panel.draws) > count)
+        delta = bridge.panel.draws[count]
+        assert any('"off"' in command for command in delta)
+        assert not any(command.startswith("cls ") for command in delta)
+    finally:
+        await bridge.controller.stop()
+        await bridge.panel.stop()
 
 
 async def test_authentication_and_pending_service_disconnect():
@@ -518,7 +557,7 @@ def test_source_autostart_command_runs_outside_checkout(tmp_path):
         [*command, "--version"], cwd=tmp_path, capture_output=True, text=True, timeout=15
     )
     assert result.returncode == 0
-    assert "uBridge 0.8.0" in result.stdout
+    assert f"uBridge {__version__}" in result.stdout
 
 
 async def test_dashboard_discovery_includes_hidden_and_default_dashboard():

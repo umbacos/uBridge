@@ -8,6 +8,8 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from tjc_bridge import __version__
+
 ROOT = Path(__file__).resolve().parents[1]
 END = b"\xff\xff\xff"
 
@@ -232,7 +234,7 @@ async def check(executable):
             report = {
                 "verified_at_utc": datetime.now(UTC).isoformat(),
                 "executable": executable.name,
-                "version": "0.8.0",
+                "version": __version__,
                 "websocket_authentication": True,
                 "serial_handshake": True,
                 "touch_service_state_redraw": True,

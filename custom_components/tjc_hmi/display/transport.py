@@ -46,9 +46,11 @@ class Panel:
         self._batch: _Batch | None = None
         self.native_icons = False
         self._stopping = False
+        self._blanked = False
 
     def start(self) -> None:
         self._stopping = False
+        self._blanked = False
         self._runner = asyncio.create_task(self._run(), name="tjc_hmi_uart")
 
     async def stop(self) -> None:
@@ -187,6 +189,8 @@ class Panel:
                 raise PanelError("Display is offline")
             index = 0
             while index < len(encoded):
+                if self._blanked:
+                    raise PanelError("Display is blanked")
                 chunk, size = [], 0
                 while index < len(encoded) and len(chunk) < 8:
                     command = encoded[index]
@@ -208,6 +212,13 @@ class Panel:
                     raise
                 finally:
                     self._batch = None
+
+    async def blank(self) -> None:
+        # Let any batch already on the wire finish before clearing the screen.
+        self._blanked = True
+        async with asyncio.timeout(1.4), self._lock:
+            if self.connected:
+                await self._exchange("cls 0")
 
     async def brightness(self, value: int) -> None:
         if not 0 <= value <= 100:

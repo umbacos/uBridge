@@ -96,6 +96,26 @@ async def test_wrong_firmware_never_receives_drawing():
         await panel.stop()
 
 
+async def test_blank_interrupts_long_draw_at_batch_boundary():
+    wire = FakeWire()
+    panel = Panel("mock", 115200, lambda f: None, lambda c: None, wire.connect)
+    panel.start()
+    try:
+        await wait_connected(panel)
+        fill = "fill 0,0,1,1,123"
+        start = len(wire.commands)
+        drawing = asyncio.create_task(panel.draw([fill] * 64))
+        await asyncio.sleep(0)
+        await panel.blank()
+        with pytest.raises(PanelError, match="blanked"):
+            await drawing
+        with pytest.raises(PanelError, match="blanked"):
+            await panel.brightness(80)
+        assert wire.commands[start:] == [fill] * 8 + ["cls 0"]
+    finally:
+        await panel.stop()
+
+
 async def test_command_error_forces_reconnect_instead_of_misattributing_ack():
     wire = FakeWire()
     panel = Panel("mock", 115200, lambda f: None, lambda c: None, wire.connect)

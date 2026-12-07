@@ -9,7 +9,7 @@ import aiohttp
 from tjc_display.controller import Controller
 from tjc_display.history import HistoryData
 from tjc_display.model import Entity, parse_dashboard
-from tjc_display.transport import Panel
+from tjc_display.transport import Panel, PanelError
 from tjc_display.weather import forecast_loop
 
 from .api import APIError, AuthenticationError, HomeAssistantAPI
@@ -74,6 +74,8 @@ class Bridge:
         self._force = False
         self._brightness_task = None
         self._warnings = []
+        self._display_power_lock = asyncio.Lock()
+        self._display_suspended = self._closing = False
         self.panel = panel_factory(
             self.settings.serial_port,
             self.settings.baudrate,
@@ -99,6 +101,8 @@ class Bridge:
             self.idle.connected()
 
     def _frame(self, frame):
+        if self._display_suspended:
+            return
         if frame.kind in {0x67, 0x68} and self.idle.touch(bool(frame.touch[2])):
             self.controller._pressed = None
             return
@@ -113,6 +117,27 @@ class Bridge:
     def reload(self):
         self._force = True
         self._refresh.set()
+
+    async def suspend_display(self):
+        async with self._display_power_lock:
+            if self._display_suspended or self._closing:
+                return
+            self._display_suspended = True
+            self.controller.connection(False)
+            try:
+                await self.panel.blank()
+            except (OSError, PanelError, TimeoutError) as err:
+                _LOGGER.warning("Could not blank the display before sleep or shutdown: %s", err)
+
+    async def resume_display(self):
+        async with self._display_power_lock:
+            if self._closing:
+                return
+            # A USB adapter can disappear or keep a stale handle across sleep.
+            await self.panel.stop()
+            if not self._closing:
+                self._display_suspended = False
+                self.panel.start()  # The connection callback invalidates the whole screen.
 
     def _offline(self, message):
         self.ready = False
@@ -244,12 +269,14 @@ class Bridge:
                 await asyncio.sleep(backoff)
                 backoff = min(30, backoff * 2)
         finally:
+            self._closing = True
             self.ready = False
             if self._brightness_task:
                 self._brightness_task.cancel()
                 await asyncio.gather(self._brightness_task, return_exceptions=True)
             await self.controller.stop()
-            await self.panel.stop()
+            async with self._display_power_lock:
+                await self.panel.stop()
 
     async def _history_loop(self, api):
         fetched = {}

@@ -23,12 +23,12 @@ without recompiling its firmware.
 
 The release directory contains two ZIPs and a Windows installer:
 
-- `uBridge-0.8.0-windows-x64.msi`: Windows setup wizard for uBridge, with Start menu
+- `uBridge-0.8.1-windows-x64.msi`: Windows setup wizard for uBridge, with Start menu
   shortcuts, firmware and guides. Installs for the current user; no Python or .NET
   installation is needed to run the installed app.
-- `tjc-hmi-0.8.0-install.zip`: Windows tray bridge in `bridge/`, HA integration in
+- `tjc-hmi-0.8.1-install.zip`: Windows tray bridge in `bridge/`, HA integration in
   `custom_components/`, compiled display firmware in `firmware/`, guides and examples.
-- `tjc-hmi-0.8.0-source.zip`: editable HMI project, picture sources, Python code,
+- `tjc-hmi-0.8.1-source.zip`: editable HMI project, picture sources, Python code,
   tests and build tools. Use this for Linux/macOS source installation.
 
 For a normal Windows installation, run the MSI and start **uBridge** from the Start
@@ -56,6 +56,12 @@ Follow [the installation guide](docs/INSTALL.md) for wiring, flashing, a complet
 YAML example, supported controls, troubleshooting, and rebuilding the firmware.
 No MQTT broker, ESPHome controller, or HA add-on is needed. Direct serial mode does
 not need an access token; the remote desktop bridge does.
+
+## Updates in 0.8.1
+
+The Windows tray bridge clears the display to black before sleep or shutdown. When
+Windows wakes, uBridge reconnects to the display and redraws the whole dashboard
+before resuming incremental updates.
 
 ## Updates in 0.8.0
 

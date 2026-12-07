@@ -1,0 +1,61 @@
+set_manual:
+  name: Set manual override
+  description: Set a fixed target with an optional expiry.
+  target:
+    entity:
+      integration: advanced_thermostat
+      domain: climate
+  fields:
+    temperature:
+      name: Temperature
+      description: Target temperature in the helper's configured unit.
+      required: true
+      selector:
+        number:
+          min: 7
+          max: 95
+          step: 0.1
+          mode: box
+    expires_at:
+      name: Expiry
+      description: Optional ISO 8601 timestamp with a UTC offset.
+      selector:
+        text:
+resume_weekly:
+  name: Resume weekly schedule
+  description: End the override and apply the current hourly profile.
+  target:
+    entity:
+      integration: advanced_thermostat
+      domain: climate
+save_plan:
+  name: Save weekly plan
+  description: Save both temperature profiles, all seven days, and the named templates.
+  target:
+    entity:
+      integration: advanced_thermostat
+      domain: climate
+  fields:
+    profiles:
+      name: Profiles
+      required: true
+      selector:
+        object:
+    week:
+      name: Week
+      required: true
+      selector:
+        object:
+    templates:
+      name: Templates
+      required: true
+      selector:
+        object:
+    revision:
+      name: Current plan revision
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 1000000
+          mode: box

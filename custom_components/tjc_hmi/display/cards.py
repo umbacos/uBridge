@@ -314,7 +314,8 @@ def weather_card(screen, item, entity, forecast, x, y, w, h, now, zone, key):
             screen.text(split, info_y, width, 20, info, MUTED, align=2)
         top = y + header_height
     else:
-        screen.text(x + 10, y + 2, w - 20, 26, item.name or "Weather forecast", ACCENT)
+        title = item.label(entity) if item.name else "Weather forecast"
+        screen.text(x + 10, y + 2, w - 20, 26, title, ACCENT)
 
     if not item.show_forecast:
         return

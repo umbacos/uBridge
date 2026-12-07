@@ -36,6 +36,7 @@ class Controller:
         self.histories = {}
         self.forecasts = {}
         self.time_zone = "UTC"
+        self.temperature_unit = ""
         self.detail: str | None = None
         self.confirm: Action | None = None
         self._confirm_entity: str | None = None
@@ -282,6 +283,7 @@ class Controller:
                 self.badge_sheet,
                 getattr(self.panel, "native_icons", False),
                 time_zone=self.time_zone,
+                temperature_unit=self.temperature_unit,
                 forecasts=self.forecasts,
                 dashboard_count=self.dashboard_count,
                 idle_dashboard=self._idle_active,

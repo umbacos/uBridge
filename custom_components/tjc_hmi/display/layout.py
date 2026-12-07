@@ -3,7 +3,15 @@
 from .model import Item
 
 FULL_BODY = (0, 39, 480, 189)
-RICH_CARDS = {"gauge", "bar", "history-graph", "statistics-graph", "clock", "weather-forecast"}
+RICH_CARDS = {
+    "gauge",
+    "bar",
+    "history-graph",
+    "statistics-graph",
+    "clock",
+    "weather-forecast",
+    "thermostat",
+}
 
 
 def sheets(items: tuple[Item, ...], *, navigation=True):

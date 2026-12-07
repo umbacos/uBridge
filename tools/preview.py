@@ -66,6 +66,9 @@ async def main(port):
                 "friendly_name": "Living room",
                 "current_temperature": 21.4,
                 "temperature": 22,
+                "hvac_action": "idle",
+                "min_temp": 7,
+                "max_temp": 35,
                 "target_temp_step": 0.5,
                 "supported_features": 1,
             },
@@ -152,6 +155,7 @@ async def main(port):
         pages.extend(page)
     controller.update_pages(pages)
     controller.time_zone = "Europe/Rome"
+    controller.temperature_unit = "C"
     controller.forecasts[("weather.forecast_home", "daily")] = Forecast(
         tuple(
             {

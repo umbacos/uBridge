@@ -221,7 +221,8 @@ lovelace:
 | Configuration | HMI behavior |
 | --- | --- |
 | `entities`, `glance` | One tile per entity row; entity names are respected |
-| `tile`, `button`, `entity`, `sensor`, `thermostat` | Entity tile; `sensor` with `graph: line` becomes a chart |
+| `tile`, `button`, `entity`, `sensor` | Entity tile; `sensor` with `graph: line` becomes a chart |
+| `thermostat` | Full-screen climate dial with HVAC status, target and room temperatures, and +/- controls for single setpoints |
 | `clock` | Digital/analog clock; time zone, 12/24-hour format and optional seconds |
 | `weather-forecast` | Current weather and daily/hourly/twice-daily forecast |
 | `gauge` | Native semicircular dial, value, range, severity color |

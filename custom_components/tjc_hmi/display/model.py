@@ -13,7 +13,7 @@ CONTAINERS = {"grid", "horizontal-stack", "vertical-stack"}
 @dataclass(frozen=True)
 class Item:
     entity_id: str
-    name: str | None = None
+    name: str | tuple[str | None, ...] | None = None
     tap_action: dict[str, Any] | None = None
     icon: str | None = None
     kind: str = "tile"
@@ -47,6 +47,11 @@ class Item:
     def history_key(self):
         return (self.kind, self.series, self.hours, self.period, self.statistic)
 
+    def label(self, entity: "Entity") -> str:
+        if isinstance(self.name, tuple):
+            return " ".join(entity.label if part is None else part for part in self.name)
+        return self.name or entity.label
+
 
 @dataclass(frozen=True)
 class Page:
@@ -77,7 +82,17 @@ class Entity:
 
     @property
     def label(self) -> str:
-        return str(self.attributes.get("friendly_name", self.entity_id))
+        name = self.attributes.get("friendly_name")
+        return name if isinstance(name, str) and name.strip() else self.entity_id
+
+    @property
+    def temperature_unit(self) -> str:
+        unit = self.attributes.get("unit_of_measurement")
+        if unit in ("°C", "°F"):
+            return unit[1:]
+        if self.attributes.get("device_class") == "temperature" and unit in ("C", "F"):
+            return unit
+        return ""
 
     @property
     def value(self) -> str:
@@ -94,6 +109,21 @@ class Entity:
 def dashboard_number(title: str, prefix: str = "TJC") -> int | None:
     match = re.fullmatch(re.escape(prefix) + r"([1-9][0-9]*)", title, re.IGNORECASE)
     return int(match[1]) if match else None
+
+
+def _card_name(value):
+    if isinstance(value, str):
+        return value.strip() or None
+    parts = []
+    for part in value if isinstance(value, list) else [value]:
+        if not isinstance(part, dict):
+            continue
+        kind, text = part.get("type"), part.get("text")
+        if kind == "entity":
+            parts.append(None)  # Substitute the state entity's friendly name at render time.
+        elif kind == "text" and isinstance(text, str) and text.strip():
+            parts.append(text.strip())
+    return tuple(parts) or None
 
 
 def parse_dashboard(key: str, title: str, config: dict, icon=None) -> tuple[list[Page], list[str]]:
@@ -135,7 +165,9 @@ def parse_dashboard(key: str, title: str, config: dict, icon=None) -> tuple[list
             kind = "bar"
         elif kind == "sensor" and value.get("graph") == "line":
             kind = "history-graph"
-        elif kind not in {"gauge", "bar", "history-graph"}:
+        elif kind == "thermostat" and not entity_id.startswith("climate."):
+            kind = "tile"
+        elif kind not in {"gauge", "bar", "history-graph", "thermostat"}:
             kind = "tile"
         low = number(value.get("min"), 0)
         high = max(low + 0.001, number(value.get("max"), 100))
@@ -145,7 +177,7 @@ def parse_dashboard(key: str, title: str, config: dict, icon=None) -> tuple[list
         return [
             Item(
                 entity_id,
-                value.get("name"),
+                _card_name(value.get("name")),
                 action,
                 value.get("icon"),
                 kind,
@@ -217,7 +249,7 @@ def parse_dashboard(key: str, title: str, config: dict, icon=None) -> tuple[list
             return [
                 Item(
                     eid,
-                    value.get("name") if isinstance(value.get("name"), str) else None,
+                    _card_name(value.get("name")),
                     value.get("tap_action") if isinstance(value.get("tap_action"), dict) else None,
                     kind="weather-forecast",
                     show_current=bool(value.get("show_current", True)),

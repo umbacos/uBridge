@@ -1,0 +1,30 @@
+{
+  "title": "Advanced Thermostat",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Create an advanced thermostat",
+        "description": "Choose a temperature sensor and the switch that controls the equipment.",
+        "data": {
+          "name": "Name",
+          "sensor": "Temperature sensor",
+          "relay": "Equipment switch",
+          "equipment": "Equipment type",
+          "minimum_off_minutes": "Minimum time between switch-off and restart"
+        }
+      }
+    },
+    "error": {
+      "name_required": "Enter a thermostat name.",
+      "relay_in_use": "This switch is already assigned to another Advanced Thermostat."
+    }
+  },
+  "selector": {
+    "equipment": {
+      "options": {
+        "heat": "Heater",
+        "cool": "Cooler"
+      }
+    }
+  }
+}

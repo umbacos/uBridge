@@ -33,10 +33,22 @@ def main(port=8765):
         tap(30, 60)
         assert "light.toggle" in page.locator("#log").inner_text()
         tap(420, 245)
+        tap(264, 201)
+        tap(216, 201)
+        history = page.evaluate("async () => (await (await fetch('/api/screen')).json()).history")
+        assert [(entry["action"], entry["data"]) for entry in history[-2:]] == [
+            ("climate.set_temperature", {"temperature": 22.5}),
+            ("climate.set_temperature", {"temperature": 22}),
+        ]
+        canvas.screenshot(path=str(ROOT / "docs/preview-climate.png"))
+        tap(230, 245)
         tap(30, 60)
-        tap(300, 145)
-        assert "climate.set_temperature" in page.locator("#log").inner_text()
-        page.screenshot(path=str(ROOT / "docs/preview-climate.png"))
+        assert any(
+            '"Open"' in command
+            for command in page.evaluate(
+                "async () => (await (await fetch('/api/screen')).json()).commands"
+            )
+        )
         tap(40, 245)
         tap(420, 245)
         tap(280, 60)

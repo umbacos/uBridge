@@ -1,0 +1,11 @@
+{
+  "domain": "advanced_thermostat",
+  "name": "Advanced Thermostat",
+  "version": "1.0.0",
+  "config_flow": true,
+  "dependencies": ["http"],
+  "documentation": "https://github.com/umbacos/uBridge/blob/main/docs/ADVANCED_THERMOSTAT.md",
+  "integration_type": "helper",
+  "iot_class": "local_push",
+  "codeowners": []
+}

@@ -206,8 +206,12 @@ class Bridge:
                         try:
                             config = await api.request("get_config")
                             self.controller.time_zone = str(config.get("time_zone") or "UTC")
+                            self.controller.temperature_unit = (
+                                config.get("unit_system") or {}
+                            ).get("temperature", "")
                         except APIError:
                             self.controller.time_zone = "UTC"
+                            self.controller.temperature_unit = ""
                         for event in ("lovelace_updated", "panels_updated"):
                             try:
                                 await api.subscribe(event, lambda event: self._refresh.set())

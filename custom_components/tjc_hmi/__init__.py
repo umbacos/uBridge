@@ -200,6 +200,7 @@ class Runtime:
         self.controller = Controller(self.panel, self._service, self._state)
         self.controller.dashboard_count = len(set(settings.get("dashboards", [])))
         self.controller.time_zone = hass.config.time_zone
+        self.controller.temperature_unit = hass.config.units.temperature_unit
         self.idle = IdleBacklight(
             self.panel,
             BacklightSettings(

@@ -3,12 +3,13 @@
 import math
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from itertools import groupby
 
 from .actions import Action, controls, default_action, explicit_action
-from .cards import clock_card, weather_card
+from .cards import clock_card, degree_mark, digit_width, digits, temperature, weather_card
 from .history import numeric
 from .icons import entity_icon, icon_commands
-from .layout import sheets
+from .layout import FULL_BODY, sheets
 from .model import Entity, Page
 from .protocol import display_text
 
@@ -29,6 +30,32 @@ class Region:
         return self.x <= x < self.x + self.w and self.y <= y < self.y + self.h
 
 
+@dataclass(frozen=True)
+class ThermostatArc:
+    key: str
+    x: int
+    y: int
+    rows: list[list[int]]
+
+    def draw_commands(self, previous: "ThermostatArc | None" = None) -> list[str]:
+        # The card background is already painted on a full redraw. On updates,
+        # explicitly restore it where a marker used to extend beyond the track.
+        background = [PANEL] * len(self.rows[0])
+        commands = []
+        for offset, row in enumerate(self.rows):
+            old = previous.rows[offset] if previous else background
+            if row == old:
+                continue
+            changes = (color if color != old[x] else None for x, color in enumerate(row))
+            x = self.x
+            for color, span in groupby(changes):
+                width = sum(1 for _ in span)
+                if color is not None:
+                    commands.append(f"fill {x},{self.y + offset},{width},1,{color}")
+                x += width
+        return commands
+
+
 @dataclass
 class Screen:
     commands: list[str] = field(default_factory=list)
@@ -37,6 +64,7 @@ class Screen:
     layout: tuple = ()
     _start: int = 1
     native_icons: bool = False
+    thermostat_arc: ThermostatArc | None = None
 
     def begin(self, key):
         self.finish()
@@ -53,12 +81,14 @@ class Screen:
             or self.blocks.keys() != previous.blocks.keys()
         ):
             return self.commands
-        return [
-            command
-            for key, commands in self.blocks.items()
-            if commands != previous.blocks[key]
-            for command in commands
-        ]
+        arc = self.thermostat_arc
+        updates = []
+        for key, commands in self.blocks.items():
+            if arc and key == arc.key:
+                updates.extend(arc.draw_commands(previous.thermostat_arc))
+            elif commands != previous.blocks[key]:
+                updates.extend(commands)
+        return updates
 
     def fill(self, x, y, w, h, color=PANEL):
         self.commands.append(f"fill {x},{y},{w},{h},{color}")
@@ -75,6 +105,30 @@ class Screen:
         # The bundled font uses 10px fixed-width ASCII glyphs at 20px height.
         value = display_text(text, max(1, w // 10))
         self.commands.append(f'xstr {x},{y},{w},{h},0,{fg},{bg},{align},1,1,"{value}"')
+
+    def entity_value(self, x, y, w, h, entity, fg=TEXT, bg=PANEL, *, compact=False):
+        unit = entity.temperature_unit
+        value = numeric(entity.state) if compact or unit else None
+        if unit and value is not None:
+            # Leave four pixels for the degree mark and one glyph for the unit.
+            limit = (w - 14) // 10
+            reading = f"{value:.4g}" if compact else entity.state
+            if len(reading) > limit:
+                reading = f"{value:.3g}"
+            if len(reading) <= limit:
+                self.fill(x, y, w, h, bg)
+                width = len(reading) * 10
+                self.text(x, y, width, h, reading, fg, bg)
+                degree_mark(self, x + width, y + (h - 20) // 2 + 3, 1, fg)
+                self.text(x + width + 4, y, 10, h, unit, fg, bg)
+                return
+        label = entity.state if unit and value is None else entity.value
+        if compact and value is not None:
+            label = f"{value:.4g}"
+            suffix = str(entity.attributes.get("unit_of_measurement") or "").replace("°", "")
+            if len(label + suffix) <= w // 10:
+                label += suffix
+        self.text(x, y, w, h, label, fg, bg)
 
     def button(self, x, y, w, h, label, event, action=None, entity_id=None, color=PANEL):
         self.commands.append(f"fill {x},{y},{w},{h},{color}")
@@ -94,6 +148,7 @@ def _render_controls(
     badge_sheet=0,
     native_icons=False,
     show_page_number=True,
+    temperature_unit="",
 ) -> Screen:
     screen = Screen([f"cls {BG}"], native_icons=native_icons)
     if not pages:
@@ -113,12 +168,6 @@ def _render_controls(
         screen.button(245, 165, 220, 52, "Confirm", "confirmed", action=confirm, color=ACTIVE)
     elif detail:
         entity = entities.get(detail, Entity(detail, "unavailable"))
-        screen.begin("detail-label")
-        screen.text(12, 45, 420, 30, entity.label, bg=BG)
-        screen.icon(entity_icon(entity), 440, 48, ACCENT, BG)
-        screen.begin("detail-value")
-        screen.text(12, 83, 456, 28, entity.value, MUTED, BG)
-        actions = controls(entity)
         confirmation = next(
             (
                 action.confirmation
@@ -129,15 +178,32 @@ def _render_controls(
             ),
             None,
         )
-        if confirmation:
-            actions = [replace(action, confirmation=confirmation) for action in actions]
-        start = option_sheet * 4
-        screen.begin("detail-controls")
-        screen.fill(8, 120, 464, 104, BG)
-        for index, action in enumerate(actions[start : start + 4]):
-            x = 12 + (index % 2) * 234
-            y = 125 + (index // 2) * 51
-            screen.button(x, y, 222, 44, action.label, "action", action, detail, color=ACTIVE)
+        actions = [replace(action, confirmation=confirmation) for action in controls(entity)]
+        if entity.domain == "climate":
+            screen.begin("detail-frame")
+            _thermostat(
+                screen,
+                entity,
+                entity.label,
+                entity_icon(entity),
+                actions,
+                temperature_unit,
+                *FULL_BODY,
+                "detail",
+            )
+        else:
+            screen.begin("detail-label")
+            screen.text(12, 45, 420, 30, entity.label, bg=BG)
+            screen.icon(entity_icon(entity), 440, 48, ACCENT, BG)
+            screen.begin("detail-value")
+            screen.entity_value(12, 83, 456, 28, entity, MUTED, BG)
+            start = option_sheet * 4
+            screen.begin("detail-controls")
+            screen.fill(8, 120, 464, 104, BG)
+            for index, action in enumerate(actions[start : start + 4]):
+                x = 12 + (index % 2) * 234
+                y = 125 + (index // 2) * 51
+                screen.button(x, y, 222, 44, action.label, "action", action, detail, color=ACTIVE)
         screen.begin("navigation")
         screen.fill(8, 228, 464, 38, BG)
         screen.button(8, 228, 100, 38, "Back", "back")
@@ -158,10 +224,155 @@ def _render_controls(
     return screen
 
 
+def _thermostat(screen, entity, title, icon, actions, unit, x, y, w, h, key):
+    cx, cy = x + w // 2, y + 106 + (h - 189) // 2
+    radius, thickness = 65, 6
+    track = _rgb565("#354454")
+    screen.fill(x + 8, y + 4, w - 16, h - 8)
+    screen.begin(f"{key}-title")
+    screen.icon(icon, x + 16, y + 8, ACCENT)
+    screen.text(x + 46, y + 6, w - 92, 26, title, align=1)
+
+    attrs = entity.attributes if entity.available else {}
+    target = numeric(attrs.get("temperature"))
+    current = numeric(attrs.get("current_temperature"))
+    low, high = numeric(attrs.get("target_temp_low")), numeric(attrs.get("target_temp_high"))
+    minimum, maximum = numeric(attrs.get("min_temp", 7)), numeric(attrs.get("max_temp", 35))
+    unit = str(attrs.get("temperature_unit") or attrs.get("unit_of_measurement") or unit)
+    unit = unit.removeprefix("°")
+    unit = unit if unit in {"C", "F"} else ""
+    status = str(attrs.get("hvac_action") or entity.state)
+    cool = status == "cooling" or entity.state == "cool"
+    color = ACCENT if cool else _rgb565("#ff993f")
+    if status in {"off", "unknown", "unavailable"}:
+        color = MUTED
+
+    def point(fraction):
+        angle = math.radians(145 + 250 * fraction)
+        return round(cx + radius * math.cos(angle)), round(cy + radius * math.sin(angle))
+
+    def fraction(value):
+        if value is None or minimum is None or maximum is None or maximum <= minimum:
+            return None
+        return (min(maximum, max(minimum, value)) - minimum) / (maximum - minimum)
+
+    target_position = fraction(target)
+    low_position, high_position = fraction(low), fraction(high)
+    band_start, band_end = 0, target_position
+    if target is None:
+        band_start, band_end = low_position, high_position
+    # Compose the final arc pixels so moving markers can restore only the pixels they covered.
+    extent = radius + thickness
+    bottom = math.ceil(radius * math.sin(math.radians(35))) + thickness
+    arc = ThermostatArc(
+        f"{key}-arc",
+        cx - extent,
+        cy - extent,
+        [[PANEL] * (2 * extent + 1) for _ in range(extent + bottom + 1)],
+    )
+
+    def stamp(position, size, ink):
+        px, py = point(position)
+        px, py = px - arc.x, py - arc.y
+        for dy in range(-size, size + 1):
+            half = math.isqrt(size * size - dy * dy)
+            arc.rows[py + dy][px - half : px + half + 1] = [ink] * (2 * half + 1)
+
+    for n in range(101):
+        position = n / 100
+        active = (
+            band_start is not None and band_end is not None and band_start <= position <= band_end
+        )
+        stamp(position, thickness, color if active else track)
+    if (current_position := fraction(current)) is not None:
+        stamp(current_position, 2, TEXT)
+    for position in (target_position,) if target is not None else (low_position, high_position):
+        if position is not None:
+            stamp(position, 6, color)
+            stamp(position, 3, PANEL)
+
+    screen.thermostat_arc = arc
+    screen.begin(arc.key)
+    screen.commands.extend(arc.draw_commands())
+
+    screen.begin(f"{key}-status")
+    label = status.replace("_", " ").capitalize() if entity.available else ""
+    screen.text(cx - 40, cy - 42, 80, 20, label, MUTED, align=1)
+
+    screen.begin(f"{key}-target")
+    screen.fill(cx - 54, cy - 21, 108, 33)
+    if entity.available:
+        _thermostat_target(screen, cx, cy, target, low, high, unit)
+    else:
+        screen.text(cx - 55, cy - 11, 110, 22, entity.value.capitalize(), MUTED, align=1)
+
+    screen.begin(f"{key}-room")
+    screen.fill(cx - 46, cy + 12, 92, 23)
+    if entity.available:
+        _thermostat_room(screen, cx, cy, current, unit)
+
+    buttons = {action.label: action for action in actions}
+    for label, offset in (("-", -24), ("+", 24)):
+        ax, ay = cx + offset, cy + 56
+        screen.begin(f"{key}-button{label}")
+        screen.fill(ax - 17, ay - 17, 35, 35)
+        if (action := buttons.get(label)) is None:
+            continue
+        enabled = action.data["temperature"] != target
+        ink = TEXT if enabled else MUTED
+        screen.commands.append(f"cir {ax},{ay},17,{ink}")
+        screen.fill(ax - 6, ay - 1, 13, 3, ink)
+        if label == "+":
+            screen.fill(ax - 1, ay - 6, 3, 13, ink)
+        if enabled:
+            screen.regions.append(
+                Region(ax - 21, ay - 19, 42, 38, "action", action, entity.entity_id)
+            )
+
+
+def _thermostat_target(screen, cx, cy, target, low, high, unit):
+    reading = temperature(target)
+    if target is not None and target.is_integer() and abs(target) < 1000:
+        reading = f"{target:.1f}"
+    if target is None and (low is not None or high is not None):
+        reading = f"{temperature(low)}-{temperature(high)}"
+    show_unit = bool(unit and reading != "--")
+    scale = 0
+    if (target is not None or reading == "--") and all(c in "0123456789.-" for c in reading):
+        scale = min(3, 84 // digit_width(reading, 1))
+    if scale:
+        reading_width = digit_width(reading, scale)
+        left = cx - (reading_width + 17 * show_unit) // 2
+        digits(screen, reading, left, cy - 21 + (33 - 11 * scale) // 2, scale, TEXT, PANEL)
+        right = left + reading_width
+    else:
+        reading_width = min(90, len(reading) * 10)
+        left = cx - (reading_width + 17 * show_unit) // 2
+        screen.text(left, cy - 20, reading_width, 28, reading, align=1)
+        right = left + reading_width
+    if show_unit:
+        degree_mark(screen, right, cy - 16, 2, TEXT)
+        screen.text(right + 6, cy - 19, 10, 20, unit)
+
+
+def _thermostat_room(screen, cx, cy, current, unit):
+    ambient = temperature(current)
+    show_unit = bool(unit and current is not None)
+    ambient_width = min(len(ambient) * 10, 60)
+    left = cx - (14 + ambient_width + 16 * show_unit) // 2
+    screen.fill(left + 3, cy + 16, 3, 11, MUTED)
+    screen.commands.append(f"cirs {left + 4},{cy + 27},3,{MUTED}")
+    screen.text(left + 12, cy + 12, ambient_width, 22, ambient, MUTED)
+    if show_unit:
+        right = left + 12 + ambient_width
+        degree_mark(screen, right, cy + 14, 2, MUTED)
+        screen.text(right + 6, cy + 12, 10, 22, unit, MUTED)
+
+
 def _gauge(screen, item, entity, x, y, w, h):
     screen.fill(x, y, w, h)
     screen.icon(entity_icon(entity, item.icon), x + 5, y + 2, ACCENT)
-    screen.text(x + 33, y + 1, w - 38, 25, item.name or entity.label)
+    screen.text(x + 33, y + 1, w - 38, 25, item.label(entity))
     if item.attribute and entity.available:
         entity = replace(entity, state=str(entity.attributes.get(item.attribute, "unknown")))
     if item.unit is not None:
@@ -271,7 +482,7 @@ def _rgb565(value):
 def _chart(screen, item, entities, history, x, y, w, h):
     screen.fill(x, y, w, h)
     screen.icon(item.icon or "mdi:chart-line", x + 5, y + 1, ACCENT)
-    title = item.name or entities.get(item.entity_id, Entity(item.entity_id, "unknown")).label
+    title = item.label(entities.get(item.entity_id, Entity(item.entity_id, "unknown")))
     screen.text(x + 34, y, w - 112, 25, title)
     screen.text(x + w - 76, y, 70, 25, f"{item.hours:g}h", MUTED, align=2)
     points = [
@@ -371,13 +582,9 @@ def _header(screen, pages, entities, page_index, badge_sheet, message, show_page
                 entity_icon(entity, badge.icon), bx, 7, ACCENT if entity.available else ERROR, BG
             )
             screen.begin(f"badge{index}-value")
-            value = entity.value
-            if numeric(entity.state) is not None:
-                value = f"{float(entity.state):.4g}"
-                unit = str(entity.attributes.get("unit_of_measurement", "")).replace("°", "")
-                if len(value + unit) <= 6:
-                    value += unit
-            screen.text(bx + 26, 4, 64, 31, value, TEXT if entity.available else ERROR, BG)
+            screen.entity_value(
+                bx + 26, 4, 64, 31, entity, TEXT if entity.available else ERROR, BG, compact=True
+            )
             if entity.available and not message:
                 action = explicit_action(badge) or Action("More", detail=True)
                 screen.regions.append(Region(bx, 4, 90, 31, "action", action, entity.entity_id))
@@ -404,6 +611,7 @@ def render(
     *,
     now=None,
     time_zone="UTC",
+    temperature_unit="",
     forecasts=None,
     dashboard_count=None,
     idle_dashboard=False,
@@ -443,6 +651,7 @@ def render(
             badge_sheet,
             native_icons,
             show_counter,
+            temperature_unit,
         )
         screen.layout = layout
         return screen
@@ -473,13 +682,42 @@ def render(
             if entity.available:
                 screen.regions.append(Region(x, y, w, h, "detail", entity_id=entity.entity_id))
             continue
+        if item.kind == "thermostat":
+            action = explicit_action(item)
+            adjustments = [] if idle_dashboard else controls(entity)
+            if action and action.confirmation:
+                adjustments = [replace(a, confirmation=action.confirmation) for a in adjustments]
+            _thermostat(
+                screen,
+                entity,
+                item.label(entity),
+                entity_icon(entity, item.icon),
+                adjustments,
+                temperature_unit,
+                x,
+                y,
+                w,
+                h,
+                f"item{index}",
+            )
+            if action and (action.service or action.navigation or action.detail):
+                screen.begin(f"item{index}-tap")
+                screen.fill(x + w - 40, y + 7, 28, 24)
+                if entity.available and not idle_dashboard:
+                    screen.text(x + w - 40, y + 7, 28, 24, ">", ACCENT, align=1)
+                    screen.regions.append(
+                        Region(x + 8, y + 4, w - 16, 28, "action", action, entity.entity_id)
+                    )
+            continue
         color = ACTIVE if entity.state in {"on", "playing", "open", "heat", "cool"} else PANEL
         screen.fill(x, y, w, 27, color)
         screen.icon(entity_icon(entity, item.icon), x + 5, y + 1, bg=color)
-        screen.text(x + 34, y + 1, 154, 25, item.name or entity.label, bg=color)
+        screen.text(x + 34, y + 1, 154, 25, item.label(entity), bg=color)
         screen.text(x + 196, y + 1, 26, 25, ">" if entity.available else "", ACCENT, color)
         screen.begin(f"item{index}-value")
-        screen.text(x, y + 27, w, h - 27, entity.value, MUTED if entity.available else ERROR, color)
+        screen.entity_value(
+            x, y + 27, w, h - 27, entity, MUTED if entity.available else ERROR, color
+        )
         action = explicit_action(item) or default_action(entity)
         if entity.available:
             screen.regions.append(Region(x, y, 188, h, "action", action, entity.entity_id))
